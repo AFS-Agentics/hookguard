@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+#
+# hookguard — Manage, validate, and enforce git hooks with conventional commit validation
+# Version: 1.0.0
+#
+# Usage:
+#   hookguard init [--force]               Install git hooks into current repo
+#   hookguard validate [--message MSG]      Validate a commit message
+#   hookguard check [--staged]              Run pre-commit checks
+#   hookguard config                        Show/validate config
+#   hookguard list-types                    Show available commit types
+#   hookguard --help                        Show this help
+#   hookguard --version                     Show version
+#
+# Exit codes:
+#   0 = success
+#   1 = general error
+#   2 = validation failure
+#   3 = config error
+
+# --- Bootstrap: find our library directory ---
+HG_SELF="${BASH_SOURCE[0]}"
+while [ -h "$HG_SELF" ]; do
+    HG_DIR="$(cd "$(dirname "$HG_SELF")" && pwd)"
+    HG_SELF="$(readlink "$HG_SELF")"
+    cd "$HG_DIR"
+done
+HG_DIR="$(cd "$(dirname "$HG_SELF")" && pwd)"
+HG_LIBDIR="$(cd "${HG_DIR}/../lib" && pwd 2>/dev/null || echo "${HG_DIR}/lib")"
+HG_ROOT="$(cd "${HG_DIR}/.." && pwd)"
+HG_VERSION_FILE="${HG_ROOT}/VERSION"
+
+# Source library files
+for lib in utils config validate hooks checks; do
+    libfile="${HG_LIBDIR}/${lib}.sh"
+    if [ -f "$libfile" ]; then
+        # shellcheck source=lib/utils.sh
+        source "$libfile"
+    else
+        echo "[hookguard] ERROR: Library not found: ${libfile}" >&2
+        exit 1
+    fi
+done
+
+# Add .hookguard.yml to the list of config files for hg_yaml_get
+# --- Version ---
+hg_version() {
+    if [ -f "$HG_VERSION_FILE" ]; then
+        cat "$HG_VERSION_FILE"
+    else
+        echo "unknown"
+    fi
+}
+
+# --- Help / Usage ---
+hg_usage() {
+    cat << 'EOF'
+hookguard — Manage, validate, and enforce git hooks with conventional commit validation
+
+USAGE:
+  hookguard init [--force]          Install git hooks into current repo
+  hookguard uninstall               Remove hookguard git hooks from current repo
+  hookguard validate [--message MSG] Validate a commit message
+  hookguard check [--staged]        Run pre-commit checks on files
+  hookguard config                  Show/validate current .hookguard.yml config
+  hookguard list-types              Show available conventional commit types
+  hookguard -h, --help              Show this help message
+  hookguard --version               Show version information
+
+OPTIONS:
+  -f, --force    Overwrite existing hooks and config without prompting
+  -m, --message MSG Commit message to validate (alternative to stdin)
+  --staged      Run pre-commit checks only on staged files
+  --dry-run     Show what would be done without making changes
+
+EXIT CODES:
+  0  Success
+  1  General error
+  2  Validation failure (invalid commit message or check failure)
+  3  Config error
+
+FILES:
+  .hookguard.yml   Configuration file (YAML format)
+
+EXAMPLES:
+  hookguard init
+  hookguard init --force
+  hookguard uninstall
+  hookguard validate --message "feat(auth): add OAuth2 login"
+  hookguard validate < .git/COMMIT_EDITMSG
+  hookguard check --staged
+  hookguard config
+  hookguard list-types
+
+For more information, visit:
+  https://github.com/afs-agentics/hookguard
+EOF
+    exit $HG_EXIT_OK
+}
+
+# --- Main entry point ---
+hg_main() {
+    # Parse global options
+    local args=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run)
+                HG_DRY_RUN=1
+                export HG_DRY_RUN
+                ;;
+            --debug)
+                HG_DEBUG=1
+                export HG_DEBUG
+                ;;
+            --help)
+                hg_usage
+                ;;
+            --version)
+                hg_version
+                exit $HG_EXIT_OK
+                ;;
+            -h)
+                hg_usage
+                ;;
+            *)
+                args[${#args[@]}]="$1"
+                ;;
+        esac
+        shift
+    done
+
+    # Restore positional arguments
+    set -- "${args[@]}"
+
+    if [ $# -eq 0 ]; then
+        hg_usage
+    fi
+
+    local cmd="$1"
+    shift
+
+    case "$cmd" in
+        init)
+            # Parse init options
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --force|-f)
+                        HG_FORCE=1
+                        export HG_FORCE
+                        ;;
+                    *)  hg_log_warn "Unknown option for init: $1" ;;
+                esac
+                shift
+            done
+            hg_hooks_install
+            return $?
+            ;;
+
+        validate)
+            local message=""
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --message|-m)
+                        message="$2"
+                        shift
+                        ;;
+                    --message=*)
+                        message="${1#*=}"
+                        ;;
+                    *)  hg_log_warn "Unknown option for validate: $1" ;;
+                esac
+                shift
+            done
+            if [ -n "$message" ]; then
+                hg_validate_message "$message"
+            else
+                hg_validate_message
+            fi
+            return $?
+            ;;
+
+        check)
+            hg_run_checks "$@"
+            return $?
+            ;;
+
+        config)
+            local config_file
+            config_file="$(hg_find_root)/.hookguard.yml"
+            if [ ! -f "$config_file" ]; then
+                config_file=".hookguard.yml"
+            fi
+            if [ "$1" = "--validate" ] || [ "$1" = "-v" ]; then
+                hg_config_validate "$config_file"
+            else
+                hg_config_show "$config_file"
+            fi
+            return $?
+            ;;
+
+        list-types)
+            hg_list_types
+            return $?
+            ;;
+
+        uninstall)
+            hg_hooks_uninstall
+            return $?
+            ;;
+
+        --help|-h)
+            hg_usage
+            ;;
+
+        --version)
+            hg_version
+            exit $HG_EXIT_OK
+            ;;
+
+        *)
+            hg_log_error "Unknown command: ${cmd}"
+            hg_log_error "Run 'hookguard --help' for usage."
+            exit $HG_EXIT_ERROR
+            ;;
+    esac
+}
+
+# --- Run main if executed directly ---
+if [ "$(basename -- "$0" 2>/dev/null)" = "hookguard" ] || [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    hg_main "$@"
+    exit $?
+fi

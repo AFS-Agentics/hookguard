@@ -1,0 +1,15 @@
+# .hookguard.yml — Default configuration
+version: 1
+hooks:
+  pre-commit:
+    checks:
+      - name: trailing-whitespace
+        command: "grep -rnI '[[:space:]]$'"
+        patterns: ["*.sh", "*.py", "*.js", "*.ts", "*.md"]
+      - name: merge-conflict-markers
+        command: "grep -rnI -E '<<<<<<<|=======|>>>>>>>'"
+        patterns: ["*"]
+  commit-msg:
+    allowed_types: [feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert]
+    require_scope: false
+    max_subject_length: 72

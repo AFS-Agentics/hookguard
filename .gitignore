@@ -1,0 +1,18 @@
+# Python scripts
+*.pyc
+__pycache__/
+*.pyo
+
+# Editor/IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test temp files
+/tmp/hg_test_*
+/tmp/hookguard-test-*
